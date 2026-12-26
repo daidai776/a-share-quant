@@ -1,0 +1,29 @@
+# Local user data, databases, caches, watchlists, reports, audit logs & review bundles
+storage/
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+
+# Virtual environments & packaging
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# Secrets & local notes
+.env
+.env.*
+notes.json
+*.local.json
+
+# OS / IDE files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
