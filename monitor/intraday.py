@@ -10,7 +10,13 @@ import time
 
 from analysis.indicators import compute_indicators
 from config.settings import PARQUET_DIR, STORAGE_DIR, profile_for_symbol, PROFILES
-from data.intraday import IntradayQuote, fetch_intraday_quotes, is_a_share_trading_now
+from data.intraday import (
+    IntradayQuote,
+    fetch_intraday_quotes,
+    fetch_market_breadth_turnover,
+    intraday_volume_progress,
+    is_a_share_trading_now,
+)
 from data.provenance import AssetType, actual_adjust, load_and_verify_daily
 from paper.ledger import PaperLedger
 import pandas as pd
@@ -93,10 +99,14 @@ def _baseline_levels(symbol: str, asset_type: AssetType) -> dict:
         return {}
     d = compute_indicators(df)
     last = d.iloc[-1]
+    amt_series = df["amount"].astype(float) if "amount" in df.columns else pd.Series(0.0, index=df.index)
+    if amt_series.tail(20).max() <= 0:
+        amt_series = df["close"].astype(float) * df["volume"].astype(float)
     res = {
         "ma20": round(float(last["ma20"]), 4),
         "high_20d": round(float(last["high_20d"]), 4),
         "low_20d": round(float(last["low_20d"]), 4),
+        "avg_amt_20d": round(float(amt_series.tail(20).mean()), 2),
     }
     _BASELINE_CACHE[key] = res
     return res
@@ -116,7 +126,13 @@ def evaluate_intraday(
     for sym, atype in watchlist:
         combined.setdefault(sym, atype)
 
+    try:
+        market_vol = fetch_market_breadth_turnover()
+    except Exception:  # noqa: BLE001
+        market_vol = {"status": "unavailable"}
+
     quotes: list[IntradayQuote] = fetch_intraday_quotes(list(combined.items()))
+    quote_dicts: list[dict] = []
     seen = _load_seen_today() if dedup_today else set()
     today = datetime.now().strftime("%Y-%m-%d")
     alerts: list[dict] = []
@@ -152,11 +168,38 @@ def evaluate_intraday(
             if target and q.price >= float(target):
                 emit(q.symbol, q.name, "TARGET_HIT", "INFO", f"现价 {q.price:.3f} 触及目标位 {float(target):.3f}，可按计划分批止盈", q.price, q.quote_timestamp)
 
-        # 2. Watchlist breakout / breakdown / intraday spike alerts
+        # 2. Intraday volume projection + 20d baseline breakout / breakdown alerts
         lv = _baseline_levels(q.symbol, q.asset_type)  # type: ignore[arg-type]
+        amount_yi = round(q.amount_rmb / 1e8, 2)
+        vol_progress = round(intraday_volume_progress(q.quote_timestamp), 3)
+        proj_amount_yi = round((q.amount_rmb / vol_progress) / 1e8, 2) if vol_progress > 0 else amount_yi
+        avg_amt_20d_yi = round(lv["avg_amt_20d"] / 1e8, 2) if lv and lv.get("avg_amt_20d", 0) > 0 else None
+        rt_vol_ratio = round(proj_amount_yi / avg_amt_20d_yi, 2) if avg_amt_20d_yi else None
+        vol_tag = ("放量" if rt_vol_ratio >= 1.3 else ("缩量" if rt_vol_ratio <= 0.7 else "平量")) if rt_vol_ratio is not None else "未知"
+
+        qd = q.to_dict()
+        qd.update({
+            "amount_yi": amount_yi,
+            "vol_progress": vol_progress,
+            "proj_amount_yi": proj_amount_yi,
+            "avg_amt_20d_yi": avg_amt_20d_yi,
+            "rt_vol_ratio": rt_vol_ratio,
+            "vol_tag": vol_tag,
+            "is_holding": q.symbol in pos_map,
+            "holding_pnl_pct": round((q.price / float(pos_map[q.symbol]["avg_cost"]) - 1.0) * 100.0, 2) if q.symbol in pos_map else None,
+        })
+        quote_dicts.append(qd)
+
         if lv:
             if q.price > lv["high_20d"]:
-                emit(q.symbol, q.name, "BREAKOUT_20D", "INFO", f"盘中突破20日高点 {lv['high_20d']:.3f} (现价 {q.price:.3f})", q.price, q.quote_timestamp)
+                if rt_vol_ratio is not None and rt_vol_ratio >= 1.3:
+                    emit(
+                        q.symbol, q.name, "VOLUME_BREAKOUT", "WARNING",
+                        f"盘中放量突破20日高点 {lv['high_20d']:.3f} (现价 {q.price:.3f} | 预计全天 {proj_amount_yi}亿, 实时量比 {rt_vol_ratio:.2f}x)",
+                        q.price, q.quote_timestamp,
+                    )
+                else:
+                    emit(q.symbol, q.name, "BREAKOUT_20D", "INFO", f"盘中突破20日高点 {lv['high_20d']:.3f} (现价 {q.price:.3f})", q.price, q.quote_timestamp)
             elif q.price < lv["low_20d"]:
                 emit(q.symbol, q.name, "BREAKDOWN_20D", "WARNING", f"盘中跌破20日低点 {lv['low_20d']:.3f} (现价 {q.price:.3f})", q.price, q.quote_timestamp)
 
@@ -175,7 +218,8 @@ def evaluate_intraday(
     return {
         "checked_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "is_trading_hours": is_a_share_trading_now(),
-        "quotes": [q.to_dict() for q in quotes],
+        "market_turnover": market_vol,
+        "quotes": quote_dicts,
         "alerts": alerts,
         "new_alerts_count": len(new_alerts),
     }
@@ -195,7 +239,25 @@ def watch_loop(
             print(f"[{datetime.now().strftime('%H:%M:%S')}] 当前非A股连续交易时段，静默等待...", flush=True)
         else:
             res = evaluate_intraday(watchlist, notify=True, dedup_today=True)
-            print(f"[{res['checked_at']}] 监控 {len(res['quotes'])} 只标的 | 本轮预警 {len(res['alerts'])} 条 (新增 {res['new_alerts_count']})", flush=True)
+            print(f"\n[{res['checked_at']}] 监控 {len(res['quotes'])} 只标的 | 本轮预警 {len(res['alerts'])} 条 (新增 {res['new_alerts_count']})", flush=True)
+            mt = res.get("market_turnover") or {}
+            if mt.get("status") == "ok":
+                sh_c = f"{mt['sh_close']:.2f} ({mt['sh_chg_pct']:+.2f}%)" if mt.get("sh_close") is not None else "N/A"
+                sz_c = f"{mt['sz_close']:.2f} ({mt['sz_chg_pct']:+.2f}%)" if mt.get("sz_close") is not None else "N/A"
+                print(
+                    f"  [大盘量能] 上证 {sh_c} | 深成 {sz_c} | 两市已成交 {mt['total_amt_yi']:.0f}亿 "
+                    f"→ 预计全天 {mt['proj_trillion']:.2f}万亿 [{mt['tag']}] (进度 {int(mt['progress'] * 100)}%)",
+                    flush=True,
+                )
+            for q in res["quotes"]:
+                if q.get("is_holding"):
+                    vr_txt = f"{q['rt_vol_ratio']:.2f}x[{q['vol_tag']}]" if q.get("rt_vol_ratio") is not None else "N/A"
+                    pnl_txt = f"{q['holding_pnl_pct']:+.2f}%" if q.get("holding_pnl_pct") is not None else "N/A"
+                    print(
+                        f"  * {q['symbol']} {q['name']:<8} | 现价 {q['price']:.3f} ({q['chg_pct']:+.2f}%) | 盈亏 {pnl_txt} | "
+                        f"成交 {q['amount_yi']:.2f}亿→预计{q['proj_amount_yi']:.2f}亿 | 实时量比 {vr_txt}",
+                        flush=True,
+                    )
             for a in res["alerts"]:
                 print(f"  !! [{a['severity']}] {a['symbol']}({a['name']}) {a['alert_type']}: {a['message']}", flush=True)
         ticks += 1

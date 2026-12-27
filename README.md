@@ -15,6 +15,7 @@ pip install -r requirements.txt
 ```powershell
 cd a_share_quant
 
+python cli.py ui --port 8765                        # ★ 一键启动本地深色网页看板(盘中作战室+ETF轮动+K线四周期研判+内置10s弹窗哨兵)
 python cli.py daily                                  # 0. 一键收盘实战简报(大盘环境+盯市止损预警+自选巡检)
 python cli.py scan                                   # 1. 收盘后(15:30后)扫描全市场 → 研究候选清单(CSV + 终端)
 python cli.py rotate --top-k 2                       # 1.5 跨资产防御型ETF动量轮动(含波动率目标仓位与国债避险)
@@ -45,6 +46,8 @@ python cli.py review                                 # 按 策略×市场环境 
 | 风控 | `risk/gate.py` | 单笔风险≤账户2%(含2%跳空缓冲)、单标的/行业/总仓位上限、相关性减半、回撤8%减半/15%熔断 |
 | 账户 | `paper/ledger.py` | 10 万模拟盘、T+1、真实费率+滑点、逐日净值、止损/目标监控、复盘日志 |
 | 扫描 | `scanner/market_scanner.py` | 全市场合规/流动性过滤 → 流动性头部深度分析 → 透明评分 |
+| 盘中量能 | `data/intraday.py`, `monitor/intraday.py` | 腾讯+新浪双源实时报价、A股 U 型成交曲线预计全天成交额、20日实时量比与盘中放量突破/止损弹窗预警 |
+| 看板 | `dashboard/server.py`, `dashboard/index.html` | 零外网依赖深色网页终端（盘中作战室、ETF防御轮动、SVG K线四周期研判、策略矩阵与回测报告），内置10s后台弹窗哨兵 |
 
 ## 使用时必须知道的限制（不要跳过）
 
@@ -63,7 +66,7 @@ python cli.py review                                 # 按 策略×市场环境 
 ## 测试
 
 ```powershell
-python -m pytest -q        # 39 项：T+1/涨跌停/止损、ETF拆分前复权、风控闸门、轮动因果与波动率定仓、红队否决等
+python -m pytest -q        # 42 项：T+1/涨跌停/止损、ETF拆分前复权、风控闸门、轮动因果与波动率定仓、U型量能进度、看板JSON校验、红队否决等
 ```
 
 ## 免责声明

@@ -215,8 +215,21 @@ def cmd_intraday(a):
         return
     res = evaluate_intraday(items, notify=not a.no_notify, dedup_today=False)
     print(f"=== 盘中实时快照 & 预警 ({res['checked_at']} | 交易时段={res['is_trading_hours']}) ===")
+    mt = res.get("market_turnover") or {}
+    if mt.get("status") == "ok":
+        sh_c = f"{mt['sh_close']:.2f} ({mt['sh_chg_pct']:+.2f}%)" if mt.get("sh_close") is not None else "N/A"
+        sz_c = f"{mt['sz_close']:.2f} ({mt['sz_chg_pct']:+.2f}%)" if mt.get("sz_close") is not None else "N/A"
+        print(
+            f"[大盘量能] 上证 {sh_c} | 深成 {sz_c} | 两市已成交 {mt['total_amt_yi']:.0f}亿 "
+            f"→ 预计全天 {mt['proj_trillion']:.2f}万亿 [{mt['tag']}] (进度 {int(mt['progress'] * 100)}%)"
+        )
     for q in res["quotes"]:
-        print(f"  {q['symbol']} {q['name']} | 现价 {q['price']:.3f} ({q['chg_pct']:+.2f}%) | 区间 [{q['low']:.3f}, {q['high']:.3f}] | 时间 {q['quote_timestamp']} | {q['freshness']} | 校验={q['cross_verified']}")
+        vr_txt = f"{q['rt_vol_ratio']:.2f}x[{q['vol_tag']}]" if q.get("rt_vol_ratio") is not None else "N/A"
+        amt_txt = f"成交 {q['amount_yi']:.2f}亿→预计{q['proj_amount_yi']:.2f}亿 | 实时量比 {vr_txt}" if q.get("amount_yi") is not None else ""
+        print(
+            f"  {q['symbol']} {q['name']} | 现价 {q['price']:.3f} ({q['chg_pct']:+.2f}%) | 区间 [{q['low']:.3f}, {q['high']:.3f}] | "
+            f"{amt_txt} | 时间 {q['quote_timestamp']} | {q['freshness']} | 校验={q['cross_verified']}"
+        )
     if res["alerts"]:
         print("\n[触发预警]")
         for al in res["alerts"]:
@@ -347,6 +360,16 @@ def cmd_review(a):
     print(json.dumps(generate_review_report(), ensure_ascii=False, indent=2))
 
 
+def cmd_ui(a):
+    from dashboard.server import run_dashboard
+    run_dashboard(
+        port=a.port,
+        open_browser=not a.no_browser,
+        enable_watchdog=not a.no_watchdog,
+        watch_interval=a.interval,
+    )
+
+
 def main():
     ap = argparse.ArgumentParser(description="个人 AI 增强型 A 股研究/模拟交易系统(不接实盘)")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -375,6 +398,8 @@ def main():
     p.add_argument("--error", choices=["NONE", "DATA", "STRATEGY", "EXECUTION", "RISK"], default="NONE"); p.add_argument("--notes"); p.set_defaults(fn=cmd_sell)
     sub.add_parser("mark").set_defaults(fn=cmd_mark)
     sub.add_parser("review").set_defaults(fn=cmd_review)
+    p = sub.add_parser("ui"); p.add_argument("--port", type=int, default=8765); p.add_argument("--no-browser", action="store_true")
+    p.add_argument("--interval", type=int, default=10); p.add_argument("--no-watchdog", action="store_true"); p.set_defaults(fn=cmd_ui)
     a = ap.parse_args()
     try:
         a.fn(a)

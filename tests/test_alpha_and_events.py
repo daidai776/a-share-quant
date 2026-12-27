@@ -150,3 +150,35 @@ def test_etf_rotation_vol_target_scales_high_vol_etf_to_safe_haven():
     assert abs(w["512480"] - 0.125) < 1e-6
     assert abs(w["510880"] - 0.5) < 1e-6
     assert abs(w["511010"] - 0.375) < 1e-6
+
+
+def test_intraday_volume_progress_u_curve():
+    from data.intraday import intraday_volume_progress
+
+    assert abs(intraday_volume_progress("2026-12-28 09:30:00") - 0.03) < 1e-6
+    assert abs(intraday_volume_progress("2026-12-28 10:30:00") - 0.41) < 1e-6
+    assert abs(intraday_volume_progress("2026-12-28 11:30:00") - 0.57) < 1e-6
+    assert abs(intraday_volume_progress("2026-12-28 12:15:00") - 0.57) < 1e-6
+    assert abs(intraday_volume_progress("2026-12-28 14:00:00") - 0.76) < 1e-6
+    assert abs(intraday_volume_progress("2026-12-28 15:30:00") - 1.00) < 1e-6
+
+
+def test_dashboard_clean_json_handles_nan_and_inf():
+    import json
+    from dashboard.server import _clean_json
+
+    cleaned = _clean_json({"a": float("nan"), "b": [float("inf"), float("-inf"), 1.5], "c": {"d": 2}})
+    dumped = json.dumps(cleaned, allow_nan=False)
+    parsed = json.loads(dumped)
+    assert parsed == {"a": None, "b": [None, None, 1.5], "c": {"d": 2}}
+
+
+def test_dashboard_load_latest_margin_schema(monkeypatch, tmp_path):
+    import json
+    from dashboard import server as ds
+
+    sample = {"status": "ok", "date": "20261225", "sse_margin_yi": 11355.3, "chg_5d_pct": -1.5, "sentiment": "杠杆收缩(防御)"}
+    (tmp_path / "margin_sse_20261227.json").write_text(json.dumps(sample, ensure_ascii=False), encoding="utf-8")
+    monkeypatch.setattr(ds, "PARQUET_DIR", tmp_path)
+    loaded = ds._load_latest_margin()
+    assert loaded is not None and loaded["sse_margin_yi"] == 11355.3 and loaded["date"] == "20261225"
