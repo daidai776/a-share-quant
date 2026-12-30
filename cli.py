@@ -360,6 +360,30 @@ def cmd_review(a):
     print(json.dumps(generate_review_report(), ensure_ascii=False, indent=2))
 
 
+def cmd_screen_v2(a):
+    from scanner.v2_screener import run_v2_mainboard_screen
+    res = run_v2_mainboard_screen(board_scope=a.scope, top_n=a.top)
+    vb = res["validation_badge"]
+    print(
+        f"=== V2 二波缩量好图形选股池 ({res['board_scope_label']} | 截至 {res['as_of_date']} | "
+        f"全市场 {res['total_snapshot_count']} -> 初筛 {res['prefiltered_count']} -> 命中 {res['matched_count']} "
+        f"[全均线之上 {res['above_all_ma_count']} 只] | 用时 {res['elapsed_sec']}s) ==="
+    )
+    print(f"[11年历史验证标签] {vb['strategy']}: {str(vb['verdict']).upper()} — {vb['reason']}")
+    if res["sentiment_echelon"]:
+        top_e = " | ".join(f"{x['symbol']} {x['name']}({x['boards']}板·{x['industry']})" for x in res["sentiment_echelon"][:5])
+        print(f"[当日连板情绪老大] {top_e}")
+    print("\n| 代码 | 名称 | 板块 | 09:25必看老大锚点 | 收盘(涨跌) | 踩线 & 年线排雷 | 回调/缩量比 | 5日均额/换手峰 | 20日板 | 30日异动余量 |")
+    print("|---|---|---|---|---|---|---|---|---:|---:|")
+    for c in res["candidates"]:
+        print(
+            f"| {c['symbol']} | {c['name']} | {c['sector']} | {c['sector_leader_anchor']} | "
+            f"{c['close']:.2f}({c['chg_pct']:+.2f}%) | 踩{c['which_ma']} · {c['ma_status_tag']} | "
+            f"{c['dd_15d_high_pct']:+.1f}% / {c['vol_shrink_ratio']:.2f}x | "
+            f"{c['avg_amt_5d_yi']:.2f}亿 / {c['max_hsl_15d_pct']:.1f}% | {c['lu_20d_count']} | {c['anomaly_room_30d_pct']:+.1f}% |"
+        )
+
+
 def cmd_ui(a):
     from dashboard.server import run_dashboard
     run_dashboard(
@@ -378,6 +402,7 @@ def main():
     p = sub.add_parser("analyze"); p.add_argument("symbol"); p.add_argument("--type", choices=["etf", "stock"], default="etf")
     p.add_argument("--profile", choices=list(PROFILES)); p.add_argument("--sector", default="unspecified"); p.add_argument("--notes"); p.add_argument("--bundle", action="store_true"); p.set_defaults(fn=cmd_analyze)
     p = sub.add_parser("scan"); p.add_argument("--stocks", type=int, default=120); p.add_argument("--etfs", type=int, default=40); p.add_argument("--top", type=int, default=20); p.set_defaults(fn=cmd_scan)
+    p = sub.add_parser("screen-v2"); p.add_argument("--scope", choices=["main_only", "all_a"], default="main_only"); p.add_argument("--top", type=int, default=20); p.set_defaults(fn=cmd_screen_v2)
     p = sub.add_parser("backtest"); p.add_argument("symbol"); p.add_argument("--type", choices=["etf", "stock"], default="etf")
     p.add_argument("--strategy", default="volume_breakout"); p.add_argument("--years", type=int, default=5)
     p.add_argument("--profile", choices=list(PROFILES)); p.add_argument("--no-html", action="store_true"); p.set_defaults(fn=cmd_backtest)

@@ -11,7 +11,7 @@ from backtest.strategies import trend_momentum_signals, volume_breakout_pullback
 def compute_indicators(df: pd.DataFrame) -> pd.DataFrame:
     d = df.copy().reset_index(drop=True)
     c, h, l, v, amt = (d[k].astype(float) for k in ("close", "high", "low", "volume", "amount"))
-    for n in (5, 10, 20, 60, 120):
+    for n in (5, 10, 20, 60, 120, 250):
         d[f"ma{n}"] = c.rolling(n).mean()
     d["vol_ma20"] = v.rolling(20).mean()
     d["vol_ratio"] = v / d["vol_ma20"]

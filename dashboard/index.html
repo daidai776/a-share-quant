@@ -203,6 +203,7 @@
     <div class="badges">
       <span id="regimeBadge" class="pill amber">环境加载中...</span>
       <span id="tradingBadge" class="pill">非交易时段</span>
+      <span id="calendarBadge" class="pill">交收日历...</span>
       <span class="pill safe">RESEARCH ONLY · LIVE_TRADING = FALSE</span>
     </div>
     <div class="controls">
@@ -214,6 +215,7 @@
 
   <nav class="tabs">
     <button class="tab active" data-tab="overview" onclick="switchTab('overview')">盘中作战室</button>
+    <button class="tab" data-tab="v2screen" onclick="switchTab('v2screen')">V2 主板选股池</button>
     <button class="tab" data-tab="rotation" onclick="switchTab('rotation')">ETF 防御轮动</button>
     <button class="tab" data-tab="analyze" onclick="switchTab('analyze')">个股/ETF 研判</button>
     <button class="tab" data-tab="strategies" onclick="switchTab('strategies')">策略矩阵与回测</button>
@@ -221,6 +223,7 @@
 
   <!-- Tab 1: Overview -->
   <section id="panel-overview" class="panel active">
+    <div id="calendarTipBar" class="alert-item WARNING" style="display:none;margin-bottom:12px;"></div>
     <div class="kpi-grid">
       <div class="card">
         <div class="card-title"><span>大盘实时量能 (两市合计)</span><span id="mktTag" class="pill">--</span></div>
@@ -229,9 +232,9 @@
         <div class="progress"><div id="mktProgBar" style="width:0%;background:linear-gradient(90deg,#38bdf8,#6366f1);"></div></div>
       </div>
       <div class="card">
-        <div class="card-title"><span>账户总资产 / 浮盈亏</span><span id="acctPnlPct" class="pill">--</span></div>
+        <div class="card-title"><span>账户总资产 / 真实净盈亏</span><span id="acctPnlPct" class="pill">--</span></div>
         <div id="acctEq" class="kpi-val num">--</div>
-        <div id="acctSub" class="kpi-sub num">浮盈亏 -- · 可用现金 --</div>
+        <div id="acctSub" class="kpi-sub num">净盈亏 -- · 浮盈 -- · 已实现 --</div>
       </div>
       <div class="card">
         <div class="card-title"><span>总仓位 / 单票集中度</span><span id="concBadge" class="pill">--</span></div>
@@ -256,11 +259,11 @@
           <thead>
             <tr>
               <th>标的</th><th>板块</th><th class="r">现价</th><th class="r">涨跌</th>
-              <th class="r">持仓/成本</th><th class="r">市值 / 占比</th><th class="r">浮盈亏</th>
-              <th>止损安全距离</th><th class="r">成交 / 预计全天</th><th>实时量比</th>
+              <th class="r">持仓/成本</th><th class="r">市值 / 占比</th><th class="r">在持浮盈亏</th>
+              <th>止损安全距离</th><th>年线 &amp; 30日异动雷达</th><th class="r">成交 / 预计全天</th><th>实时量比</th>
             </tr>
           </thead>
-          <tbody id="holdingsBody"><tr><td colspan="10" class="empty">加载中...</td></tr></tbody>
+          <tbody id="holdingsBody"><tr><td colspan="11" class="empty">加载中...</td></tr></tbody>
         </table>
       </div>
     </div>
@@ -280,6 +283,42 @@
             <tbody id="watchBody"><tr><td colspan="5" class="empty">加载中...</td></tr></tbody>
           </table>
         </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 1.5: V2 Main-Board Good-Chart Screener -->
+  <section id="panel-v2screen" class="panel">
+    <div class="card" style="margin-bottom:14px;">
+      <div class="sec-head">
+        <div>
+          <h2>V2 二波缩量好图形选股池（涨停基因 + 缩量踩 10/20MA + 年线 MA250 压顶排雷 + 板块老大锚点）</h2>
+          <div id="v2Meta" class="muted num" style="font-size:11.5px;margin-top:3px;">首次切换至此页约需 15~25 秒实时扫描全市场 5,500+ 只标的...</div>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <span id="v2ValBadge" class="pill amber">11年回测校验中...</span>
+          <select id="v2Scope" onchange="loadV2Screen(false)">
+            <option value="main_only" selected>纯沪深主板 (60/00 · 匹配账户权限)</option>
+            <option value="all_a">全A股观察 (含科创/创业板)</option>
+          </select>
+          <button class="btn primary" onclick="loadV2Screen(true)">立即重扫</button>
+        </div>
+      </div>
+      <div id="v2Echelon" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;"></div>
+    </div>
+    <div class="card">
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>标的 (点击看K线+做T时钟)</th><th>板块 / 概念</th><th>09:25 必看板块老大锚点</th>
+              <th class="r">收盘价</th><th class="r">当日%</th><th>踩线 &amp; 年线排雷</th>
+              <th class="r">15日高点回调</th><th class="r">缩量比</th><th class="r">5日均额 / 换手峰</th>
+              <th class="r">20日涨停</th><th>30日异动余量</th>
+            </tr>
+          </thead>
+          <tbody id="v2Body"><tr><td colspan="11" class="empty">点击或切换至此标签自动扫描全市场...</td></tr></tbody>
+        </table>
       </div>
     </div>
   </section>
@@ -336,11 +375,12 @@
     <div class="two-col-eq">
       <div class="card">
         <div class="sec-head">
-          <h2 id="chartTitle">近 60 日 K 线 · MA5 / MA20 / MA60 · 支撑压力 · 成交额</h2>
+          <h2 id="chartTitle">近 60 日 K 线 · MA5 / MA20 / MA60 / MA250(年线) · 支撑压力</h2>
           <span class="muted" style="font-size:11px;">
             <span style="color:#fbbf24;">— MA5</span> &nbsp;
             <span style="color:#38bdf8;">— MA20</span> &nbsp;
-            <span style="color:#c084fc;">— MA60</span>
+            <span style="color:#c084fc;">— MA60</span> &nbsp;
+            <span style="color:#34d399;">-- MA250年线</span>
           </span>
         </div>
         <div class="chart-box" id="chartWrap">
@@ -350,6 +390,10 @@
         <div id="qaMetrics" class="metric-grid"></div>
       </div>
       <div>
+        <div class="card" style="margin-bottom:12px;">
+          <div class="sec-head"><h2>专属 5 分钟做 T 时钟 &amp; 30日严重异动雷达</h2><span id="qaAnomBadge" class="pill">--</span></div>
+          <div id="qaTClock"><div class="empty">加载中...</div></div>
+        </div>
         <div class="card" style="margin-bottom:12px;">
           <div class="sec-head"><h2>四周期波浪结构 &amp; 蜡烛图</h2></div>
           <div id="qaWaves"><div class="empty">加载中...</div></div>
@@ -387,7 +431,7 @@
 let currentTab = 'overview';
 let autoTimer = null;
 let autoOn = true;
-let loaded = { rotation: false, analyze: false, strategies: false };
+let loaded = { v2screen: false, rotation: false, analyze: false, strategies: false };
 
 const esc = s => String(s ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const fmt = (v, d=2) => (v === null || v === undefined || Number.isNaN(v)) ? '--' : Number(v).toFixed(d);
@@ -399,6 +443,7 @@ function switchTab(tab) {
   currentTab = tab;
   document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.tab === tab));
   document.querySelectorAll('.panel').forEach(el => el.classList.toggle('active', el.id === 'panel-' + tab));
+  if (tab === 'v2screen' && !loaded.v2screen) loadV2Screen(false);
   if (tab === 'rotation' && !loaded.rotation) loadRotation(false);
   if (tab === 'analyze' && !loaded.analyze) loadAnalyze();
   if (tab === 'strategies' && !loaded.strategies) loadStrategies(false);
@@ -417,6 +462,7 @@ function startAuto() {
 }
 function refreshCurrent(force) {
   if (currentTab === 'overview') loadOverview(force);
+  else if (currentTab === 'v2screen') loadV2Screen(force);
   else if (currentTab === 'rotation') loadRotation(force);
   else if (currentTab === 'analyze') loadAnalyze(force);
   else if (currentTab === 'strategies') loadStrategies(force);
@@ -442,6 +488,21 @@ async function loadOverview(force=false) {
     tb.textContent = d.is_trading_hours ? '盘中连续交易中' : '非交易时段 (收盘快照)';
     tb.className = 'pill ' + (d.is_trading_hours ? 'sky' : '');
 
+    // Settlement & Reverse Repo Calendar Tip
+    const ct = d.calendar_tip || {};
+    const calB = document.getElementById('calendarBadge');
+    calB.textContent = ct.tag || '常规交收';
+    calB.title = ct.tip || '';
+    calB.className = 'pill ' + (ct.level === 'amber' ? 'amber' : (ct.level === 'sky' ? 'sky' : ''));
+    const calBar = document.getElementById('calendarTipBar');
+    if (ct.level && ct.level !== 'normal') {
+      calBar.style.display = 'block';
+      calBar.className = 'alert-item ' + (ct.level === 'amber' ? 'WARNING' : 'INFO');
+      calBar.innerHTML = `<b>📅 交收与逆回购日历提醒：</b>${esc(ct.tip)}`;
+    } else {
+      calBar.style.display = 'none';
+    }
+
     // Market turnover
     const mt = d.market_turnover || {};
     if (mt.status === 'ok') {
@@ -453,13 +514,20 @@ async function loadOverview(force=false) {
       tg.className = 'pill ' + (mt.tag === '增量放量' ? 'danger' : (mt.tag === '地量萎缩' ? 'sky' : 'amber'));
     }
 
-    // Account
+    // Account (Total Net P&L + Open Unrealized + Closed Realized)
     const ac = d.account || {};
     document.getElementById('acctEq').textContent = `${Number(ac.total_equity||0).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:2})}`;
-    document.getElementById('acctSub').innerHTML = `浮盈亏 <span class="${clsNum(ac.total_pnl_rmb)}">${fmtSign(ac.total_pnl_rmb,1,'')}</span> · 可用现金 ${fmt(ac.cash,2)} (${fmt(ac.cash_pct,1)}%)`;
+    const netPnl = ac.net_account_pnl ?? 0;
+    const netPct = ac.net_account_pct ?? 0;
+    const realTot = ac.realized_pnl_total ?? 0;
+    const realTdy = ac.realized_pnl_today ?? 0;
+    const tdyTxt = realTdy !== 0 ? ` (今${fmtSign(realTdy,0,'')})` : '';
+    document.getElementById('acctSub').innerHTML =
+      `总净盈亏 <b class="${clsNum(netPnl)}">${fmtSign(netPnl,2,'')}</b> · 在持浮盈 <span class="${clsNum(ac.total_pnl_rmb)}">${fmtSign(ac.total_pnl_rmb,1,'')}</span><br>` +
+      `已平仓 <span class="${clsNum(realTot)}">${fmtSign(realTot,1,'')}${esc(tdyTxt)}</span> · 现金 ${fmt(ac.cash,2)} (${fmt(ac.cash_pct,1)}%)`;
     const pp = document.getElementById('acctPnlPct');
-    pp.textContent = fmtSign(ac.total_pnl_pct, 2, '%');
-    pp.className = 'pill ' + (ac.total_pnl_pct >= 0 ? 'danger' : 'safe');
+    pp.textContent = '总净 ' + fmtSign(netPct, 2, '%');
+    pp.className = 'pill ' + (netPct >= 0 ? 'danger' : 'safe');
 
     document.getElementById('acctExp').textContent = `${fmt(ac.exposure_pct, 1)}%`;
     document.getElementById('concSub').textContent = `单票最高: ${ac.max_single_symbol} (${fmt(ac.max_single_weight_pct,1)}%)`;
@@ -491,6 +559,15 @@ async function loadOverview(force=false) {
       const stopCol = h.dist_to_stop_pct <= 3.5 ? '#f43f5e' : (h.dist_to_stop_pct <= 7 ? '#f59e0b' : '#10b981');
       const wWarn = h.weight_pct > 25 ? 'warn' : '';
       const vr = h.rt_vol_ratio !== null ? `${fmt(h.rt_vol_ratio,2)}x` : '--';
+      let radarHtml = '<span class="muted">--</span>';
+      if (h.anomaly_level === 'DANGER') {
+        radarHtml = `<span class="tag tag-vol-up">${esc(h.anomaly_label)}</span>`;
+      } else if (h.anomaly_level === 'WATCH' || h.ma250_warn) {
+        radarHtml = `<span class="tag" style="background:var(--warn-bg);color:#fbbf24;">${esc(h.ma250_warn ? h.ma250_tag : h.anomaly_label)}</span>`;
+      } else if (h.ma250_tag) {
+        const isStar = h.ma250_tag.startsWith('★');
+        radarHtml = `<span class="tag ${isStar ? 'tag-pass' : 'tag-off'}">${esc(h.ma250_tag)}</span>`;
+      }
       return `<tr>
         <td><span class="sym-link" onclick="quickPick('${h.symbol}','${h.asset_type}')">${esc(h.symbol)} ${esc(h.name)}</span></td>
         <td class="muted">${esc(h.sector)}</td>
@@ -504,10 +581,11 @@ async function loadOverview(force=false) {
           <span class="progress bar-inline" style="margin-top:0;margin-right:6px;"><div style="width:${stopPct}%;background:${stopCol};"></div></span>
           <span class="muted num" style="font-size:10.5px;margin-left:4px;">@${fmt(h.stop_loss_price,2)}</span>
         </td>
+        <td>${radarHtml}</td>
         <td class="r num">${fmt(h.amount_yi,2)} / <span class="muted">${fmt(h.proj_amount_yi,2)}亿</span></td>
         <td><span class="tag ${volTagCls(h.vol_tag)}">${vr} ${esc(h.vol_tag)}</span></td>
       </tr>`;
-    }).join('') || '<tr><td colspan="10" class="empty">当前空仓</td></tr>';
+    }).join('') || '<tr><td colspan="11" class="empty">当前空仓</td></tr>';
 
     // Alerts
     const alertList = (d.alerts && d.alerts.length) ? d.alerts : (d.recent_alerts || []);
@@ -532,6 +610,56 @@ async function loadOverview(force=false) {
     </tr>`).join('') || '<tr><td colspan="5" class="empty">暂无自选报价</td></tr>';
   } catch (e) {
     document.getElementById('mktSub').textContent = '加载失败: ' + e.message;
+  }
+}
+
+async function loadV2Screen(force=false) {
+  const scope = document.getElementById('v2Scope').value;
+  document.getElementById('v2Body').innerHTML = '<tr><td colspan="11" class="empty">正在实时扫描全市场 5,500+ 只标的并匹配板块老大锚点，请稍候 (约15~25秒)...</td></tr>';
+  try {
+    const d = await fetchJSON(`/api/v2-screen?scope=${encodeURIComponent(scope)}${force?'&force=1':''}`);
+    loaded.v2screen = true;
+    document.getElementById('v2Meta').textContent =
+      `截至 ${d.as_of_date} · ${d.board_scope_label} · 全市场 ${d.total_snapshot_count} 只 → 初筛 ${d.prefiltered_count} 只 → 严格命中 ${d.matched_count} 只 (★全均线之上 ${d.above_all_ma_count} 只) · 耗时 ${d.elapsed_sec}s`;
+    const vb = d.validation_badge || {};
+    const vEl = document.getElementById('v2ValBadge');
+    const verd = String(vb.verdict || 'unproven').toUpperCase();
+    const st = vb.stats || {};
+    vEl.textContent = `11年回测: ${verd}${st.n ? ` (n=${st.n}, 胜率${fmt(st.win_rate_pct,1)}%, 期望${fmtSign(st.mean_pct,2,'%')})` : ''}`;
+    vEl.title = vb.reason || '';
+    vEl.className = 'pill ' + (vb.verdict === 'validated' ? 'danger' : 'amber');
+
+    const ech = d.sentiment_echelon || [];
+    document.getElementById('v2Echelon').innerHTML = ech.length
+      ? `<span class="muted" style="font-size:11.5px;align-self:center;">🔥 当日连板情绪最高标：</span>` +
+        ech.slice(0, 7).map(e => `<span class="chip" onclick="quickPick('${esc(e.symbol)}','stock')">${esc(e.symbol)} ${esc(e.name)} <b class="up">${e.boards}板</b> (${esc(e.industry)}·封${e.seal_yi}亿)</span>`).join('')
+      : '';
+
+    document.getElementById('v2Body').innerHTML = (d.candidates || []).map(c => {
+      const maCls = c.above_all_ma ? 'tag-pass' : (c.overhead_warn ? 'warn' : 'tag-off');
+      const maStyle = c.overhead_warn ? 'background:var(--warn-bg);color:#fbbf24;' : '';
+      const room = c.anomaly_room_30d_pct;
+      const roomCls = room <= 25 ? 'tag-vol-up' : (room <= 55 ? 'tag-off' : 'tag-pass');
+      return `<tr>
+        <td><span class="sym-link" onclick="quickPick('${esc(c.symbol)}','stock')">${esc(c.symbol)} ${esc(c.name)}</span></td>
+        <td class="muted" title="${esc(c.concepts)}">${esc(c.sector)}</td>
+        <td><span class="pill sky" style="font-size:11px;">${esc(c.sector_leader_anchor)}</span></td>
+        <td class="r num ${clsNum(c.chg_pct)}">${fmt(c.close,2)}</td>
+        <td class="r num ${clsNum(c.chg_pct)}">${fmtSign(c.chg_pct,2,'%')}</td>
+        <td>
+          <span class="num" style="font-weight:700;">踩${esc(c.which_ma)}</span>
+          <span class="muted num" style="font-size:11px;">(10M:${fmt(c.ma10,2)} / 20M:${fmt(c.ma20,2)})</span>
+          <span class="tag ${maCls}" style="margin-left:4px;${maStyle}">${esc(c.ma_status_tag)}</span>
+        </td>
+        <td class="r num down">${fmtSign(c.dd_15d_high_pct,1,'%')}</td>
+        <td class="r num"><span class="tag ${c.vol_shrink_ratio<=0.85?'tag-vol-dn':'tag-vol-flat'}">${fmt(c.vol_shrink_ratio,2)}x</span></td>
+        <td class="r num">${fmt(c.avg_amt_5d_yi,2)}亿 / <span class="muted">${fmt(c.max_hsl_15d_pct,1)}%</span></td>
+        <td class="r num">${c.lu_20d_count}次 <span class="muted" style="font-size:10.5px;">(${esc((c.last_lu_date||'').slice(5))})</span></td>
+        <td><span class="tag ${roomCls} num">余 ${fmtSign(room,1,'%')}</span></td>
+      </tr>`;
+    }).join('') || '<tr><td colspan="11" class="empty">今日全市场暂无满足严格 V2 缩量踩线条件的标的（宁缺毋滥）</td></tr>';
+  } catch (e) {
+    document.getElementById('v2Body').innerHTML = `<tr><td colspan="11" class="empty">扫描失败: ${esc(e.message)}</td></tr>`;
   }
 }
 
@@ -603,11 +731,47 @@ async function loadAnalyze(force=false) {
     document.getElementById('qaMetrics').innerHTML = [
       ['RSI14', fmt(s.rsi14,1), s.rsi14>70?'up':(s.rsi14<30?'down':'')],
       ['ATR%', s.atr_pct!=null?fmt(s.atr_pct,2)+'%':'--', ''],
-      ['量比(20d)', s.vol_ratio!=null?fmt(s.vol_ratio,2)+'x':'--', s.vol_ratio>=1.3?'up':''],
+      ['MA250(年线)', s.ma250!=null?fmt(s.ma250,2):'--', (s.ma250 && (q.price??s.close)>=s.ma250)?'up':'down'],
       ['5日收益', fmtSign(s.ret_5d,2,'%'), clsNum(s.ret_5d)],
       ['20日收益', fmtSign(s.ret_20d,2,'%'), clsNum(s.ret_20d)],
       ['60日收益', fmtSign(s.ret_60d,2,'%'), clsNum(s.ret_60d)],
     ].map(([l,v,c]) => `<div class="metric-cell"><div class="lbl">${l}</div><div class="val num ${c}">${v}</div></div>`).join('');
+
+    // Anomaly radar & 5-minute T-trade timing clock
+    const ar = d.anomaly_radar || {};
+    const tc = d.t_clock || {};
+    const ab = document.getElementById('qaAnomBadge');
+    if (ar.status === 'ok') {
+      ab.textContent = `${ar.ma250_tag || ''} · ${ar.anomaly_label || ''}`;
+      ab.className = 'pill ' + (ar.anomaly_level === 'DANGER' ? 'danger' : ((ar.anomaly_level === 'WATCH' || ar.ma250_warn) ? 'amber' : 'safe'));
+    } else {
+      ab.textContent = '--';
+      ab.className = 'pill';
+    }
+    if (tc.status === 'ok') {
+      const bRows = (tc.buckets || []).map(b => `
+        <div style="display:flex;align-items:center;gap:8px;font-size:11.5px;margin-bottom:5px;">
+          <span class="num muted" style="width:86px;">${esc(b.window)}</span>
+          <div class="progress" style="flex:1;margin-top:0;height:8px;">
+            <div style="width:${Math.min(100, b.peak_pct)}%;background:${b.window===tc.top_peak_window?'#f43f5e':'#38bdf8'};"></div>
+          </div>
+          <span class="num" style="width:94px;text-align:right;">顶 <b>${b.peak_days}</b>天 (${fmt(b.peak_pct,0)}%)</span>
+          <span class="num muted" style="width:52px;text-align:right;">谷 ${b.trough_days}天</span>
+        </div>`).join('');
+      const rDays = (tc.recent_days || []).slice().reverse().map(r =>
+        `<span class="pill num" style="font-size:10.5px;">${esc(r.date.slice(5))} 顶${r.peak_time} → 谷${r.post_trough_time} (${fmtSign(r.pullback_pct,1,'%')})</span>`
+      ).join('');
+      const anomLine = ar.status === 'ok'
+        ? `<div class="muted num" style="font-size:11px;margin-bottom:8px;">10日涨跌 ${fmtSign(ar.ret_10d_pct,1,'%')} (异动余 ${fmtSign(ar.room_10d_pct,1,'%')}) · 30日涨跌 ${fmtSign(ar.ret_30d_pct,1,'%')} (异动余 ${fmtSign(ar.room_30d_pct,1,'%')})</div>`
+        : '';
+      document.getElementById('qaTClock').innerHTML = `
+        ${anomLine}
+        <div class="alert-item INFO" style="margin-bottom:9px;"><b>⏱ 做T时钟结论：</b>${esc(tc.t_guidance)}</div>
+        ${bRows}
+        <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:8px;">${rDays}</div>`;
+    } else {
+      document.getElementById('qaTClock').innerHTML = '<div class="muted" style="font-size:12px;">暂无分钟级做T时钟数据（指数或非活跃标的）</div>';
+    }
 
     const w = d.waves || {};
     const cdl = d.candles || {};
@@ -652,7 +816,7 @@ function drawKline(bars, dailyWave) {
   const W = 860, H = 360, PL = 10, PR = 58, PT = 14, PH = 248, VT = 278, VH = 64;
   const n = bars.length, cw = (W - PL - PR) / n;
   const prices = [];
-  bars.forEach(b => { prices.push(b.high, b.low); if (b.ma5) prices.push(b.ma5); if (b.ma20) prices.push(b.ma20); if (b.ma60) prices.push(b.ma60); });
+  bars.forEach(b => { prices.push(b.high, b.low); if (b.ma5) prices.push(b.ma5); if (b.ma20) prices.push(b.ma20); if (b.ma60) prices.push(b.ma60); if (b.ma250) prices.push(b.ma250); });
   let minP = Math.min(...prices), maxP = Math.max(...prices);
   const pad = (maxP - minP) * 0.06 || 1;
   minP -= pad; maxP += pad;
@@ -700,10 +864,10 @@ function drawKline(bars, dailyWave) {
     const vy = yV(vv);
     out += `<rect x="${x-bw/2}" y="${vy}" width="${bw}" height="${Math.max(1, VT+VH-vy)}" fill="${col}" fill-opacity="0.45" />`;
   });
-  // MA polylines
-  [['ma5','#fbbf24'],['ma20','#38bdf8'],['ma60','#c084fc']].forEach(([k, col]) => {
+  // MA polylines (including dashed MA250 annual line)
+  [['ma5','#fbbf24',''],['ma20','#38bdf8',''],['ma60','#c084fc',''],['ma250','#34d399','5 3']].forEach(([k, col, dash]) => {
     const pts = bars.map((b, i) => b[k] != null ? `${(PL+i*cw+cw/2).toFixed(1)},${yP(b[k]).toFixed(1)}` : null).filter(Boolean).join(' ');
-    if (pts) out += `<polyline fill="none" stroke="${col}" stroke-width="1.4" points="${pts}" />`;
+    if (pts) out += `<polyline fill="none" stroke="${col}" stroke-width="${k==='ma250'?1.6:1.4}" ${dash?`stroke-dasharray="${dash}"`:''} points="${pts}" />`;
   });
   // Crosshair line + hover hit rects
   out += `<line id="chLine" x1="0" y1="${PT}" x2="0" y2="${VT+VH}" stroke="rgba(226,232,240,0.45)" stroke-dasharray="3 3" style="display:none;" />`;

@@ -76,12 +76,20 @@ class PaperLedger:
     # ------------------------------------------------------------------ views
     def get_summary(self, latest_prices: dict[str, float] | None = None) -> dict:
         prices = latest_prices or {}
+        today_str = datetime.now().strftime("%Y-%m-%d")
         with self._connect() as con:
             acc = con.execute("SELECT initial_capital, cash, peak_equity, updated_at FROM account_state WHERE id = 1").fetchone()
             rows = con.execute(
                 "SELECT symbol, asset_type, profile_name, sector, shares, avg_cost, stop_loss_price, entry_date, target_price FROM positions"
             ).fetchall()
             closed = con.execute("SELECT COUNT(*) FROM trade_journal WHERE status = 'CLOSED'").fetchone()[0]
+            realized_total = con.execute(
+                "SELECT COALESCE(SUM(net_pnl), 0.0) FROM trade_journal WHERE status = 'CLOSED'"
+            ).fetchone()[0]
+            realized_today = con.execute(
+                "SELECT COALESCE(SUM(net_pnl), 0.0) FROM trade_journal WHERE status = 'CLOSED' AND exit_date = ?",
+                (today_str,),
+            ).fetchone()[0]
             max_dd = con.execute("SELECT MIN(drawdown_pct) FROM nav_history").fetchone()[0]
         positions, mv, etf_v, stock_v, sectors = [], 0.0, 0.0, 0.0, {}
         for sym, atype, pname, sector, shares, cost, stop, edate, target in rows:
@@ -100,6 +108,8 @@ class PaperLedger:
             })
         equity = float(acc[1]) + mv
         peak = max(float(acc[2]), equity)
+        unrealized_total = sum(p["unrealized_pnl"] for p in positions)
+        net_account_pnl = equity - float(acc[0])
         pct = lambda x: round(x / equity * 100, 2) if equity > 0 else 0.0  # noqa: E731
         return {
             "initial_capital": acc[0], "cash": round(acc[1], 2), "market_value": round(mv, 2), "total_equity": round(equity, 2),
@@ -108,6 +118,10 @@ class PaperLedger:
             "total_return_pct": round((equity / acc[0] - 1) * 100, 2), "cash_ratio_pct": pct(float(acc[1])),
             "etf_weight_pct": pct(etf_v), "stock_weight_pct": pct(stock_v),
             "sector_weights_pct": {k: pct(v) for k, v in sectors.items()},
+            "unrealized_pnl_total": round(float(unrealized_total), 2),
+            "realized_pnl_total": round(float(realized_total or 0.0), 2),
+            "realized_pnl_today": round(float(realized_today or 0.0), 2),
+            "net_account_pnl": round(float(net_account_pnl), 2),
             "open_positions": positions, "closed_trades": closed, "updated_at": acc[3],
         }
 

@@ -3,10 +3,71 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 import urllib.request
 
 from data.provenance import AssetType, _is_cn_trading_day, exchange_prefix
+
+
+def get_settlement_calendar_tip(ref_date: date | None = None) -> dict:
+    """Detect A-share T+1 pre-holiday cash-out days (出金日) and multi-day reverse-repo (131810/204001) windows."""
+    d0 = ref_date or datetime.now().date()
+    is_trading = _is_cn_trading_day(d0)
+    t0 = d0
+    while not _is_cn_trading_day(t0):
+        t0 += timedelta(days=1)
+    t1 = t0 + timedelta(days=1)
+    while not _is_cn_trading_day(t1):
+        t1 += timedelta(days=1)
+    t2 = t1 + timedelta(days=1)
+    while not _is_cn_trading_day(t2):
+        t2 += timedelta(days=1)
+
+    gap_after_t0 = (t1 - t0).days - 1
+    gap_after_t1 = (t2 - t1).days - 1  # non-trading days earned on top of 1 day when buying 1d repo on t0
+
+    if is_trading and gap_after_t1 >= 3:
+        repo_days = gap_after_t1 + 1
+        return {
+            "date": d0.isoformat(),
+            "is_cashout_day": True,
+            "repo_interest_days": repo_days,
+            "tag": f"节前出金日 · 逆回购享{repo_days}天息",
+            "level": "amber",
+            "tip": (
+                f"今日({t0})为长假/小长假前最后卖股提现出金日（午后易有兑现抛压，早盘勿追高）；"
+                f"15:30前闲置整千现金做1天期逆回购(131810/204001)可白拿 {repo_days} 天利息，明日({t1})09:15资金回账可用！"
+            ),
+        }
+    if is_trading and gap_after_t0 >= 3:
+        return {
+            "date": d0.isoformat(),
+            "is_cashout_day": False,
+            "repo_interest_days": 1,
+            "tag": "节前收官日 · 抛压减轻",
+            "level": "sky",
+            "tip": (
+                f"今日({t0})为节前最后交易日（出金抛压已于昨日宣泄，常走企稳修复；"
+                f"注意今日卖股需节后 {t1} 可取，且今日做1天期逆回购仅计 1 天利息）。"
+            ),
+        }
+    if is_trading and gap_after_t1 == 2:
+        return {
+            "date": d0.isoformat(),
+            "is_cashout_day": False,
+            "repo_interest_days": 3,
+            "tag": "周四 · 逆回购享3天息",
+            "level": "sky",
+            "tip": f"今日周四({t0})，15:30前闲置整千现金做1天期逆回购(131810/204001)可享周末 3 天利息，明日({t1})09:15回账可用。",
+        }
+    return {
+        "date": d0.isoformat(),
+        "is_cashout_day": False,
+        "repo_interest_days": 1,
+        "tag": f"常规交收 · 下个交易日 {t1.strftime('%m-%d')}",
+        "level": "normal",
+        "tip": f"常规T+1交易交收日（下一交易日 {t1}）。",
+    }
 
 
 @dataclass(frozen=True)

@@ -193,6 +193,53 @@ def vcp_breakout_signals(
     return sig
 
 
+def active_ma_pullback_v2_signals(
+    df: pd.DataFrame,
+    pull_ma: int = 20,
+    max_vol_ratio: float = 0.85,
+    min_wave_pct: float = 10.0,
+    band: float = 0.03,
+) -> pd.Series:
+    """
+    V2 Active Second-Wave MA Pullback (二波缩量踩线 + 年线MA250压顶排雷):
+      - Prior 20-day impulse wave amplitude >= `min_wave_pct`% (active momentum gene)
+      - Bull trend alignment: close > MA60, MA20 > MA60, rising MA20
+      - MA250 overhead filter: either close >= MA250 (or MA250 unavailable), or MA250 is >10% away (not capping upside)
+      - Shrinking-volume pullback to rising MA10/MA_pull (`vol < vol_ma5 * max_vol_ratio`, real pullback from 15d high)
+      - Exit: close < MA20 * 0.965 or close < MA60
+    """
+    close = df["close"].astype(float)
+    high = df["high"].astype(float)
+    low = df["low"].astype(float)
+    vol = df["volume"].astype(float)
+
+    ma10 = close.rolling(10).mean()
+    ma_p = close.rolling(pull_ma).mean()
+    ma60 = close.rolling(60).mean()
+    ma250 = close.rolling(250).mean()
+
+    vol_ma5 = vol.shift(1).rolling(5).mean().replace(0, float("nan"))
+    vol_shrink = (vol / vol_ma5) <= max_vol_ratio
+
+    wave_amp = (high.shift(1).rolling(20).max() / low.shift(1).rolling(25).min() - 1.0) * 100.0
+    active_gene = wave_amp >= min_wave_pct
+
+    dd15 = (close / high.shift(1).rolling(15).max() - 1.0) * 100.0
+    real_pullback = (dd15 <= -3.0) & (dd15 >= -18.0)
+
+    no_ma250_trap = ma250.isna() | (close >= ma250) | ((ma250 / close - 1.0) > 0.10)
+    uptrend = (close > ma60) & (ma_p > ma60) & (ma_p >= ma_p.shift(5) * 0.997) & no_ma250_trap
+
+    near_ma = (
+        ((close - ma_p).abs() / ma_p <= band) | ((close - ma10).abs() / ma10 <= band * 0.85)
+    ) & (close >= ma_p * 0.975)
+
+    sig = pd.Series(0, index=df.index, dtype=int)
+    sig[uptrend & active_gene & real_pullback & near_ma & vol_shrink] = 1
+    sig[(close < ma_p * 0.965) | (close < ma60)] = -1
+    return sig
+
+
 STRATEGY_REGISTRY = {
     "trend_momentum": (trend_momentum_signals, {"fast_ma": [5, 10, 20], "slow_ma": [20, 30, 40], "trend_ma": [60]}),
     "volume_breakout": (volume_breakout_pullback_signals, {"lookback_high": [10, 20, 30], "vol_ratio": [1.0, 1.3, 1.6], "exit_ma": [20]}),
@@ -200,6 +247,7 @@ STRATEGY_REGISTRY = {
     "donchian_turtle": (donchian_turtle_signals, {"entry_n": [40, 55, 70], "exit_n": [15, 20, 25]}),
     "vcp_breakout": (vcp_breakout_signals, {"squeeze_ratio": [0.75, 0.80, 0.85], "high_n": [15, 20], "exit_ma": [20]}),
     "pullback_uptrend": (pullback_in_uptrend_signals, {"pull_ma": [10, 20], "max_vol_ratio": [0.7, 0.9], "band": [0.02, 0.03]}),
+    "active_pullback_v2": (active_ma_pullback_v2_signals, {"pull_ma": [15, 20], "max_vol_ratio": [0.75, 0.85, 0.95], "min_wave_pct": [8.0, 10.0, 12.0]}),
     "mean_reversion": (mean_reversion_signals, {"rsi_buy": [25.0, 30.0, 35.0], "rsi_exit": [50.0, 55.0]}),
 }
 
@@ -211,5 +259,6 @@ DEFAULT_PARAMS = {
     "donchian_turtle": {"entry_n": 55, "exit_n": 20},
     "vcp_breakout": {"squeeze_ratio": 0.80, "high_n": 15, "exit_ma": 20},
     "pullback_uptrend": {"pull_ma": 20, "max_vol_ratio": 0.7, "band": 0.02},
+    "active_pullback_v2": {"pull_ma": 20, "max_vol_ratio": 0.85, "min_wave_pct": 10.0},
     "mean_reversion": {"rsi_buy": 30.0, "rsi_exit": 50.0},
 }

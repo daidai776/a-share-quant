@@ -17,6 +17,7 @@ import pandas as pd
 
 from analysis.candles import summarize_candles
 from analysis.indicators import compute_indicators
+from analysis.microstructure import compute_anomaly_radar, fetch_intraday_t_clock
 from analysis.regime import classify_regime
 from analysis.waves import multi_timeframe_structure
 from backtest.etf_rotation import get_current_rotation_picks
@@ -27,11 +28,12 @@ from config.settings import (
     STORAGE_DIR,
 )
 from data.events_and_flows import fetch_60m_bars, fetch_market_margin_sentiment
-from data.intraday import fetch_intraday_quotes, is_a_share_trading_now
+from data.intraday import fetch_intraday_quotes, get_settlement_calendar_tip, is_a_share_trading_now
 from data.provenance import AssetType, actual_adjust, load_and_verify_daily
 from data.ths_sync import load_active_watchlist
 from monitor.intraday import ALERTS_LOG, evaluate_intraday
 from paper.ledger import PaperLedger
+from scanner.v2_screener import run_v2_mainboard_screen
 
 assert not LIVE_TRADING_ENABLED, "Dashboard refuses to run when LIVE_TRADING_ENABLED is True"
 
@@ -146,6 +148,15 @@ def build_overview_payload() -> dict:
         pnl_rmb = mv - cost_basis
         pnl_pct = (price / avg_cost - 1.0) * 100.0 if avg_cost > 0 else 0.0
         dist_stop_pct = (price / stop_px - 1.0) * 100.0 if stop_px > 0 else 0.0
+        anom_info: dict = {}
+        try:
+            adj_h = actual_adjust(p["asset_type"], "qfq")
+            pq_h = PARQUET_DIR / f"{sym}_{p['asset_type']}_{adj_h}.parquet"
+            if pq_h.exists():
+                df_h = pd.read_parquet(pq_h)
+                anom_info = compute_anomaly_radar(df_h, sym, asset_type=p["asset_type"])
+        except Exception:  # noqa: BLE001
+            anom_info = {}
         enriched_holdings.append({
             "symbol": sym,
             "name": q.get("name") or sym,
@@ -171,6 +182,11 @@ def build_overview_payload() -> dict:
             "vol_tag": q.get("vol_tag", "未知"),
             "quote_timestamp": q.get("quote_timestamp", ""),
             "cross_verified": q.get("cross_verified", "false"),
+            "anomaly_level": anom_info.get("anomaly_level", "SAFE"),
+            "anomaly_label": anom_info.get("anomaly_label", ""),
+            "min_room_pct": anom_info.get("min_room_pct"),
+            "ma250_tag": anom_info.get("ma250_tag", ""),
+            "ma250_warn": anom_info.get("ma250_warn", False),
         })
 
     total_equity = total_mv + cash
@@ -184,16 +200,21 @@ def build_overview_payload() -> dict:
     max_h = enriched_holdings[0] if enriched_holdings else None
     total_pnl_rmb = total_mv - total_cost
     total_pnl_pct = (total_pnl_rmb / total_cost * 100.0) if total_cost > 0 else 0.0
+    init_cap = float(summary.get("initial_capital") or total_equity or 1.0)
+    net_acct_pnl = total_equity - init_cap
+    net_acct_pct = (total_equity / init_cap - 1.0) * 100.0 if init_cap > 0 else 0.0
     high_risk_count = sum(1 for h in enriched_holdings if h["dist_to_stop_pct"] <= 3.5)
 
     return _clean_json({
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "is_trading_hours": intraday.get("is_trading_hours", False),
         "live_trading_enabled": LIVE_TRADING_ENABLED,
+        "calendar_tip": get_settlement_calendar_tip(),
         "market_turnover": intraday.get("market_turnover", {"status": "unavailable"}),
         "regime": _load_local_regime(),
         "margin": _load_latest_margin(),
         "account": {
+            "initial_capital": round(init_cap, 2),
             "cash": round(cash, 2),
             "total_mv": round(total_mv, 2),
             "total_equity": round(total_equity, 2),
@@ -201,6 +222,11 @@ def build_overview_payload() -> dict:
             "exposure_pct": round(total_mv / total_equity * 100.0, 2) if total_equity > 0 else 0.0,
             "total_pnl_rmb": round(total_pnl_rmb, 2),
             "total_pnl_pct": round(total_pnl_pct, 2),
+            "realized_pnl_total": round(float(summary.get("realized_pnl_total", 0.0)), 2),
+            "realized_pnl_today": round(float(summary.get("realized_pnl_today", 0.0)), 2),
+            "net_account_pnl": round(net_acct_pnl, 2),
+            "net_account_pct": round(net_acct_pct, 2),
+            "closed_trades": int(summary.get("closed_trades", 0)),
             "max_single_weight_pct": max_h["weight_pct"] if max_h else 0.0,
             "max_single_symbol": f"{max_h['symbol']} {max_h['name']}" if max_h else "—",
             "high_risk_count": high_risk_count,
@@ -310,6 +336,7 @@ def build_quick_analyze_payload(symbol: str, asset_type: AssetType) -> dict:
             "ma5": row.get("ma5"),
             "ma20": row.get("ma20"),
             "ma60": row.get("ma60"),
+            "ma250": row.get("ma250"),
         })
 
     last = d.iloc[-1]
@@ -317,6 +344,8 @@ def build_quick_analyze_payload(symbol: str, asset_type: AssetType) -> dict:
     matching_reports = [
         p.name for p in sorted(REPORT_DIR.glob(f"{symbol}_*.md"), reverse=True)
     ] if REPORT_DIR.exists() else []
+    anomaly_radar = compute_anomaly_radar(d, symbol, asset_type=asset_type)
+    t_clock = fetch_intraday_t_clock(symbol, asset_type=asset_type) if asset_type in ("stock", "etf") else {"status": "unavailable"}
 
     return _clean_json({
         "symbol": symbol,
@@ -331,6 +360,7 @@ def build_quick_analyze_payload(symbol: str, asset_type: AssetType) -> dict:
             "ma20": round(float(last["ma20"]), 3) if pd.notna(last["ma20"]) else None,
             "ma60": round(float(last["ma60"]), 3) if pd.notna(last["ma60"]) else None,
             "ma120": round(float(last["ma120"]), 3) if pd.notna(last["ma120"]) else None,
+            "ma250": round(float(last["ma250"]), 3) if pd.notna(last.get("ma250")) else None,
             "rsi14": round(float(last["rsi14"]), 1) if pd.notna(last["rsi14"]) else None,
             "atr_pct": round(float(last["atr_pct"]), 2) if pd.notna(last["atr_pct"]) else None,
             "vol_ratio": round(float(last["vol_ratio"]), 2) if pd.notna(last["vol_ratio"]) else None,
@@ -338,6 +368,8 @@ def build_quick_analyze_payload(symbol: str, asset_type: AssetType) -> dict:
             "ret_20d": round(float(last["ret_20d"]), 2) if pd.notna(last["ret_20d"]) else None,
             "ret_60d": round(float(last["ret_60d"]), 2) if pd.notna(last["ret_60d"]) else None,
         },
+        "anomaly_radar": anomaly_radar,
+        "t_clock": t_clock,
         "waves": waves,
         "candles": candles,
         "valuation": (valuation or {}).get("data") if isinstance(valuation, dict) else None,
@@ -386,6 +418,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
             if path == "/api/rotation":
                 data = _cached_call("rotation", 300.0, lambda: get_current_rotation_picks(top_k=2), force=force)
+                self._send_json(data)
+                return
+
+            if path == "/api/v2-screen":
+                scope = qs.get("scope", ["main_only"])[0]
+                if scope not in ("main_only", "all_a"):
+                    scope = "main_only"
+                data = _cached_call(
+                    f"v2screen:{scope}",
+                    180.0,
+                    lambda: run_v2_mainboard_screen(board_scope=scope, top_n=20),  # type: ignore[arg-type]
+                    force=force,
+                )
                 self._send_json(data)
                 return
 
